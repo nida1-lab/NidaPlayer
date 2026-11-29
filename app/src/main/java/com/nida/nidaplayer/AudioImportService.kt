@@ -28,8 +28,6 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -168,45 +166,26 @@ class AudioImportService : Service() {
         handler.post { next() }
     }
 
-    private fun loadCover(entry: ImportEntry): ByteArray? {
-        // Prefer the source file's embedded cover; otherwise use the playlist thumbnail.
-        val embedded = runCatching {
-            val retriever = MediaMetadataRetriever()
-            try { retriever.setDataSource(this, Uri.parse(entry.source)); retriever.embeddedPicture }
-            finally { retriever.release() }
-        }.getOrNull()
-        val bytes = embedded ?: runCatching {
-            val url = URL(entry.thumbnail)
-            require(url.protocol == "https" && url.host in setOf("i.ytimg.com", "img.youtube.com"))
-            val connection = url.openConnection() as HttpURLConnection
-            connection.connectTimeout = 8_000; connection.readTimeout = 8_000; connection.instanceFollowRedirects = false
-            try {
-                require(connection.responseCode == 200)
-                connection.inputStream.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        require(output.size() + count <= 2_000_000)
-                        output.write(buffer, 0, count)
-                    }
-                    output.toByteArray()
-                }
-            } finally { connection.disconnect() }
-        }.getOrNull() ?: return null
-        return runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            var sample = 1
-            while (bounds.outWidth / sample > 700 || bounds.outHeight / sample > 700) sample *= 2
-            val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
-                BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-            ByteArrayOutputStream().use { out ->
-                image.compress(Bitmap.CompressFormat.JPEG, 88, out); image.recycle(); out.toByteArray()
-            }
-        }.getOrNull()
-    }
+    private fun loadCover(entry: ImportEntry): ByteArray? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        val embedded = try {
+            retriever.setDataSource(this, Uri.parse(entry.source))
+            retriever.embeddedPicture
+        } finally {
+            retriever.release()
+        } ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(embedded, 0, embedded.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 700 || bounds.outHeight / sample > 700) sample *= 2
+        val image = BitmapFactory.decodeByteArray(embedded, 0, embedded.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+        ByteArrayOutputStream().use { out ->
+            image.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            image.recycle()
+            out.toByteArray()
+        }
+    }.getOrNull()
 
     private fun notification(text: String, ongoing: Boolean = true): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, ImportActivity::class.java)
