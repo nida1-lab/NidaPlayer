@@ -61,8 +61,11 @@ class PlayerOverlayController(
             preferences.edit().putBoolean("enabled", false).apply()
             hide()
         } else {
+            if (!show()) {
+                preferences.edit().putBoolean("enabled", false).apply()
+                return false
+            }
             preferences.edit().putBoolean("enabled", true).apply()
-            show()
         }
         return true
     }
@@ -71,6 +74,9 @@ class PlayerOverlayController(
         if (!Settings.canDrawOverlays(service)) return false
         if (root != null) return true
         expanded = false
+        val metrics = service.resources.displayMetrics
+        params.x = params.x.coerceIn(0, (metrics.widthPixels - dp(44)).coerceAtLeast(0))
+        params.y = params.y.coerceIn(0, (metrics.heightPixels - dp(80)).coerceAtLeast(0))
         val view = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -82,6 +88,7 @@ class PlayerOverlayController(
             player.addListener(listener)
             refresh()
         }.onFailure {
+            player.removeListener(listener)
             root = null
             return false
         }
