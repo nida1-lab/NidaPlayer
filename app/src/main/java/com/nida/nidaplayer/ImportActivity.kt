@@ -163,53 +163,6 @@ class ImportActivity : ComponentActivity() {
         }
     }
 
-    private fun showPlaylistDialog() {
-        if (fetching) { toast("曲一覧を取得しています"); return }
-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(10), dp(22), 0) }
-        val url = input("https://www.youtube.com/playlist?list=…")
-        val key = input("YouTube Data API v3 のAPIキー").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
-            setSaveEnabled(false)
-        }
-        layout.addView(url); layout.addView(key)
-        layout.addView(text("公開・限定公開の曲一覧を取得します。APIキーはこの取得にだけ使用します。", 12f))
-        layout.addView(button("APIキーの設定方法", false) {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://developers.google.com/youtube/v3/getting-started")))
-        })
-        val dialog = AlertDialog.Builder(this).setTitle("再生リストを取得").setView(layout)
-            .setNegativeButton("閉じる", null).setPositiveButton("取得", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val address = url.text.toString().trim()
-                val apiKey = key.text.toString().trim()
-                if (runCatching { PlaylistUrl.id(address) }.isFailure || apiKey.isBlank()) {
-                    toast("再生リストURLとAPIキーを入力してください"); return@setOnClickListener
-                }
-                key.setText(""); dialog.dismiss()
-                fetching = true; fetchMessage = "曲一覧を取得しています…"; render()
-                io.execute {
-                    val result = runCatching { YouTubePlaylistClient(this).fetch(address, apiKey) { count ->
-                        runOnUiThread { fetchMessage = "${count}曲を取得しました…"; fetchStatus?.text = fetchMessage }
-                    } }
-                    runOnUiThread {
-                        fetching = false
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        result.fold(onSuccess = { batch ->
-                            store.add(batch); selectedBatch = batch.id; fetchMessage = ""
-                        }, onFailure = {
-                            fetchMessage = it.message?.takeIf { message -> !message.contains("://") }
-                                ?: "曲一覧を取得できませんでした。通信状態を確認してください"
-                            toast(fetchMessage)
-                        })
-                        render()
-                    }
-                }
-            }
-        }
-        dialog.show()
-    }
-
     private fun renderBatch(batch: ImportBatch) {
         val running = AudioImportService.runningBatch == batch.id
         body.addView(button("‹ 取り込み履歴", false) { selectedBatch = ""; render() }); gap(18)
