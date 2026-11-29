@@ -113,8 +113,7 @@ class AudioImportService : Service() {
         val token = ++generation
         try {
             require(directory.usableSpace > 32L * 1024 * 1024) { "空き容量が不足しています（最低32MB）" }
-            // Only user-selected document providers may supply audio. A YouTube URL
-            // or arbitrary remote source can never reach the media pipeline.
+            // Only user-selected local document providers may supply audio.
             require(Uri.parse(entry.source).scheme == "content") { "音源ファイルを選択し直してください" }
             transformer = Transformer.Builder(this).setAudioMimeType(MimeTypes.AUDIO_AAC)
                 .addListener(object : Transformer.Listener {
