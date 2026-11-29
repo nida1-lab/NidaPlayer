@@ -38,9 +38,6 @@ class ImportActivity : ComponentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private var lastSnapshot = ""
-    private var fetching = false
-    private var fetchStatus: TextView? = null
-    private var fetchMessage = ""
     private val white = 0xFFF7F7FA.toInt()
     private val secondary = 0xFFB4B4C0.toInt()
     private val pink = 0xFFFF375F.toInt()
@@ -154,12 +151,9 @@ class ImportActivity : ComponentActivity() {
     }
 
     private fun renderStart(batches: List<ImportBatch>) {
-        body.addView(text("お気に入りを、\nオフラインでも。", 30f, white, true)); gap(12)
-        body.addView(text("YouTubeの曲一覧と、手元の音源ファイルを組み合わせてプレイリストを作成します。変換はこのスマホで行います。", 14f)); gap(24)
-        body.addView(button("YouTube再生リストのURLを貼り付け", true) { showPlaylistDialog() }); gap(10)
-        body.addView(button("音源ファイルを選んでM4Aに変換", false) { localPicker.launch(arrayOf("audio/*")) }); gap(12)
-        fetchStatus = text(fetchMessage, 13f).also { body.addView(it) }
-        gap(24)
+        body.addView(text("端末内の音源を、\n自分だけのプレイリストに。", 30f, white, true)); gap(12)
+        body.addView(text("スマホ内の音源ファイルを選択してM4Aに変換します。変換処理は端末内で行われます。", 14f)); gap(24)
+        body.addView(button("音源ファイルを選んでM4Aに変換", true) { localPicker.launch(arrayOf("audio/*")) }); gap(24)
         body.addView(text("取り込み履歴・プレイリスト", 20f, white, true)); gap(12)
         if (batches.isEmpty()) body.addView(text("取り込みを始めるとここに保存されます。", 14f))
         batches.reversed().forEach { batch ->
