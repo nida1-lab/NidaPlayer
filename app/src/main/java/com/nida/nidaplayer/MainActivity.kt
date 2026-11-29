@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
     private var infoMessage = "端末内の音楽を読み込みます"
     private var collectionTitle = ""
     private var collectionTracks: List<AudioTrack> = emptyList()
+    private var collectionPlaylistId: String? = null
 
     private val tracks = mutableListOf<AudioTrack>()
     private var activeQueue: List<AudioTrack> = emptyList()
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
     private var lyricTrackUri = ""
     private var pendingLrcTrack = ""
     private var enableOverlayAfterPermission = false
+    private var enableControllerAfterPermission = false
 
     private val lrcPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || pendingLrcTrack.isBlank()) return@registerForActivityResult
@@ -187,6 +189,7 @@ class MainActivity : ComponentActivity() {
                         renderShell()
                     }
                     page == Page.COLLECTION -> {
+                        collectionPlaylistId = null
                         page = Page.LIBRARY
                         renderShell()
                     }
@@ -571,6 +574,9 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(10), 0, 0, 0)
         }
         bar.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(iconButton("♫", "フローティングコントローラー") {
+            toggleFloatingController()
+        })
         bar.addView(iconButton("⌕", "音楽を検索") {
             page = Page.EXPLORE
             renderShell()
@@ -783,24 +789,38 @@ class MainActivity : ComponentActivity() {
                 else groups.forEach { (name, items) -> renderCollectionRow(parent, name, items, "アーティスト") }
             }
             LibraryTab.PLAYLISTS -> {
-                val batches = ImportStore(this).all().filter { it.tracks().isNotEmpty() }
-                parent.addView(actionButton("＋ プレイリストを取り込む", false) {
-                    startActivity(Intent(this, ImportActivity::class.java))
+                val playlists = PlaylistStore(this).all()
+                parent.addView(actionButton("＋ 新しいプレイリスト", true) {
+                    createLocalPlaylist()
                 }, fullWidthWrap())
                 addGap(parent, 14)
-                if (batches.isEmpty()) emptyState(parent, "プレイリストがありません",
-                    "取り込んだ曲が元の曲順でここに並びます。")
-                else batches.forEach { batch -> renderCollectionRow(parent, batch.name, batch.tracks(), "プレイリスト") }
+                if (playlists.isEmpty()) {
+                    emptyState(parent, "プレイリストがありません",
+                        "端末内の曲を選んで、自分だけのリストを作成できます。",
+                        "プレイリストを作成") { createLocalPlaylist() }
+                } else {
+                    playlists.forEach { playlist -> renderLocalPlaylistRow(parent, playlist) }
+                }
             }
         }
     }
 
     private fun renderCollection(parent: LinearLayout) {
-        val items = collectionTracks
+        val playlistId = collectionPlaylistId
+        val items = if (playlistId != null) {
+            val playlist = PlaylistStore(this).all().firstOrNull { it.id == playlistId }
+            playlist?.trackUris.orEmpty().mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+        } else collectionTracks
+        collectionTracks = items
         if (items.isEmpty()) {
-            emptyState(parent, "曲がありません", "ライブラリに戻って別の項目を選択してください。", "ライブラリに戻る") {
-                page = Page.LIBRARY
-                renderShell()
+            if (playlistId != null) {
+                emptyState(parent, "曲がありません", "「曲を追加」から端末内の音楽を選んでください。",
+                    "曲を追加") { addTracksToPlaylist(playlistId) }
+            } else {
+                emptyState(parent, "曲がありません", "ライブラリに戻って別の項目を選択してください。", "ライブラリに戻る") {
+                    page = Page.LIBRARY
+                    renderShell()
+                }
             }
             return
         }
@@ -827,6 +847,19 @@ class MainActivity : ComponentActivity() {
             LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(8) })
         parent.addView(buttons)
         addGap(parent, 20)
+        if (playlistId != null) {
+            addGap(parent, 18)
+            parent.addView(actionButton("＋ 曲を追加", false) {
+                addTracksToPlaylist(playlistId)
+            }, fullWidthWrap())
+            addGap(parent, 8)
+            parent.addView(actionButton("プレイリストを削除", false) {
+                confirmDeletePlaylist(playlistId)
+            }, fullWidthWrap())
+            addGap(parent, 14)
+            renderPlaylistTrackRows(parent, playlistId, items)
+            return
+        }
         renderTrackRows(parent, items, items)
     }
 
@@ -1344,10 +1377,136 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openCollection(title: String, items: List<AudioTrack>) {
+        collectionPlaylistId = null
         collectionTitle = title
         collectionTracks = items
         page = Page.COLLECTION
         renderShell()
+    }
+
+    private fun openLocalPlaylist(playlist: LocalPlaylist) {
+        collectionPlaylistId = playlist.id
+        collectionTitle = playlist.name
+        collectionTracks = playlist.trackUris.mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+        page = Page.COLLECTION
+        renderShell()
+    }
+
+    private fun renderLocalPlaylistRow(parent: LinearLayout, playlist: LocalPlaylist) {
+        val items = playlist.trackUris.mapNotNull { uri -> tracks.firstOrNull { it.uri == uri } }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener { openLocalPlaylist(playlist) }
+        }
+        row.addView(artworkView("collection:${playlist.id}", dp(58), dp(58)),
+            LinearLayout.LayoutParams(dp(58), dp(58)))
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, dp(8), 0)
+        }
+        labels.addView(makeText(playlist.name, 15f, primaryText, true).apply { maxLines = 1 })
+        labels.addView(makeText("自分のプレイリスト · ${items.size}曲", 12f, secondaryText))
+        row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(iconButton("▶", "プレイリストを再生") { playAll(items) })
+        parent.addView(row)
+        parent.addView(divider())
+    }
+
+    private fun renderPlaylistTrackRows(parent: LinearLayout, playlistId: String, items: List<AudioTrack>) {
+        if (items.isEmpty()) {
+            emptyState(parent, "曲がありません", "「曲を追加」から端末内の音楽を選んでください。")
+            return
+        }
+        items.forEach { track ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(7), 0, dp(7))
+            }
+            row.addView(artworkView(track.uri, dp(54), dp(54)),
+                LinearLayout.LayoutParams(dp(54), dp(54)))
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), 0, dp(8), 0)
+                setOnClickListener { playTrack(track, items) }
+            }
+            labels.addView(makeText(track.title, 14f, primaryText, true).apply { maxLines = 1 })
+            labels.addView(makeText(track.artist, 12f, secondaryText).apply { maxLines = 1 })
+            row.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(iconButton("▶", "この曲から再生") { playTrack(track, items) })
+            row.addView(iconButton("−", "プレイリストから削除") {
+                PlaylistStore(this).removeTrack(playlistId, track.uri)
+                renderShell()
+            })
+            parent.addView(row)
+            parent.addView(divider())
+        }
+    }
+
+    private fun createLocalPlaylist() {
+        val input = EditText(this).apply {
+            hint = "プレイリスト名"
+            setSingleLine(true)
+            setTextColor(primaryText)
+            setHintTextColor(mutedText)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = rounded(surfaceColor, 12f)
+        }
+        val container = LinearLayout(this).apply {
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(input, fullWidthWrap())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("新しいプレイリスト")
+            .setView(container)
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("作成") { _, _ ->
+                val name = input.text.toString().trim()
+                if (name.isNotBlank()) {
+                    val playlist = PlaylistStore(this).create(name)
+                    openLocalPlaylist(playlist)
+                } else {
+                    Toast.makeText(this, "プレイリスト名を入力してください", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
+    private fun addTracksToPlaylist(playlistId: String) {
+        if (tracks.isEmpty()) {
+            Toast.makeText(this, "追加できる曲がありません", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val playlist = PlaylistStore(this).all().firstOrNull { it.id == playlistId } ?: return
+        val selected = BooleanArray(tracks.size) { index -> tracks[index].uri in playlist.trackUris }
+        val labels = tracks.map { "${it.title} — ${it.artist}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("追加する曲を選択")
+            .setMultiChoiceItems(labels, selected) { _, which, checked -> selected[which] = checked }
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("追加") { _, _ ->
+                val uris = tracks.filterIndexed { index, _ -> selected[index] }.map { it.uri }
+                PlaylistStore(this).addTracks(playlistId, uris)
+                renderShell()
+            }
+            .show()
+    }
+
+    private fun confirmDeletePlaylist(playlistId: String) {
+        AlertDialog.Builder(this)
+            .setTitle("プレイリストを削除")
+            .setMessage("このプレイリストを端末から削除します。曲ファイル自体は削除されません。")
+            .setNegativeButton("キャンセル", null)
+            .setPositiveButton("削除") { _, _ ->
+                PlaylistStore(this).delete(playlistId)
+                collectionPlaylistId = null
+                page = Page.LIBRARY
+                libraryTab = LibraryTab.PLAYLISTS
+                renderShell()
+            }
+            .show()
     }
 
     private fun playAll(items: List<AudioTrack>, shuffle: Boolean = false) {
@@ -1752,6 +1911,24 @@ class MainActivity : ComponentActivity() {
         parent.addView(actionButton("歌詞のタイミング・透明度", false) { showLyricsSettings(track) }, fullWidthWrap())
     }
 
+    private fun toggleFloatingController() {
+        if (!Settings.canDrawOverlays(this)) {
+            enableControllerAfterPermission = true
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            }.onFailure { enableControllerAfterPermission = false }
+            return
+        }
+        val mediaController = controller
+        if (mediaController == null) {
+            Toast.makeText(this, "プレイヤーを準備中です", Toast.LENGTH_SHORT).show()
+            return
+        }
+        mediaController.sendCustomCommand(
+            SessionCommand(PlaybackService.TOGGLE_CONTROLLER, Bundle.EMPTY), Bundle.EMPTY
+        )
+    }
+
     private fun toggleFloatingLyrics() {
         if (controller?.currentMediaItem == null) {
             Toast.makeText(this, "先に曲を選択してください", Toast.LENGTH_SHORT).show(); return
@@ -1802,6 +1979,10 @@ class MainActivity : ComponentActivity() {
         if (enableOverlayAfterPermission) {
             enableOverlayAfterPermission = false
             if (Settings.canDrawOverlays(this)) toggleFloatingLyrics()
+        }
+        if (enableControllerAfterPermission) {
+            enableControllerAfterPermission = false
+            if (Settings.canDrawOverlays(this)) toggleFloatingController()
         }
     }
 

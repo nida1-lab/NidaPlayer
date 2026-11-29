@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -44,9 +45,11 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     private var equalizer: Equalizer? = null
     private lateinit var lyricsOverlay: LyricsOverlay
+    private lateinit var playerOverlay: PlayerOverlayController
 
     companion object {
         const val TOGGLE_LYRICS = "com.nida.nidaplayer.TOGGLE_LYRICS"
+        const val TOGGLE_CONTROLLER = "com.nida.nidaplayer.TOGGLE_CONTROLLER"
         @Volatile private var activeService: PlaybackService? = null
 
         fun equalizerBandCount(): Int = activeService?.safeEqualizer()?.numberOfBands?.toInt() ?: 0
@@ -129,6 +132,11 @@ class PlaybackService : MediaSessionService() {
             }
         })
         lyricsOverlay = LyricsOverlay(this, player) { updateLyricsButton() }
+        playerOverlay = PlayerOverlayController(this, player)
+        if (getSharedPreferences("player_overlay", MODE_PRIVATE).getBoolean("enabled", false) &&
+            Settings.canDrawOverlays(this)) {
+            playerOverlay.show()
+        }
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
@@ -137,6 +145,7 @@ class PlaybackService : MediaSessionService() {
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                     if (controller.packageName == packageName || session.isMediaNotificationController(controller)) {
                         commands.add(SessionCommand(TOGGLE_LYRICS, Bundle.EMPTY))
+                        commands.add(SessionCommand(TOGGLE_CONTROLLER, Bundle.EMPTY))
                     }
                     return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                         .setAvailableSessionCommands(commands.build()).build()
@@ -144,6 +153,13 @@ class PlaybackService : MediaSessionService() {
 
                 override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
                     customCommand: SessionCommand, args: Bundle): ListenableFuture<SessionResult> {
+                    if (customCommand.customAction == TOGGLE_CONTROLLER) {
+                        val success = playerOverlay.toggle()
+                        if (!success) Toast.makeText(this@PlaybackService,
+                            "他のアプリの上に表示する権限を許可してください", Toast.LENGTH_LONG).show()
+                        return Futures.immediateFuture(SessionResult(
+                            if (success) SessionResult.RESULT_SUCCESS else SessionError.ERROR_PERMISSION_DENIED))
+                    }
                     if (customCommand.customAction != TOGGLE_LYRICS) {
                         return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                     }
@@ -175,6 +191,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         if (::lyricsOverlay.isInitialized) lyricsOverlay.hide()
+        if (::playerOverlay.isInitialized) playerOverlay.dispose()
         try { equalizer?.release() } catch (_: Exception) {}
         equalizer = null
         activeService = null
