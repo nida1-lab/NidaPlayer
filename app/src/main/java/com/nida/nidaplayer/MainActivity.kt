@@ -584,7 +584,7 @@ class MainActivity : ComponentActivity() {
             renderShell()
             searchInput?.requestFocus()
         })
-        bar.addView(iconButton("＋", "M4A変換・再生リスト取り込み") {
+        bar.addView(iconButton("＋", "M4A変換・音源取り込み") {
             startActivity(Intent(this, ImportActivity::class.java))
         })
         bar.addView(iconButton("⟳", "端末ライブラリを再読み込み") {
