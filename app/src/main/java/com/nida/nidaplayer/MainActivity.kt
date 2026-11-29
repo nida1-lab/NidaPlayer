@@ -55,6 +55,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.ByteArrayOutputStream
 import java.util.Locale
@@ -215,6 +216,7 @@ class MainActivity : ComponentActivity() {
         controllerFuture?.addListener({
             try {
                 controller = controllerFuture?.get()
+                showFloatingControllerWhenReady()
                 controller?.addListener(object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         val player = controller ?: return
@@ -1919,14 +1921,23 @@ class MainActivity : ComponentActivity() {
             }.onFailure { enableControllerAfterPermission = false }
             return
         }
-        val mediaController = controller
-        if (mediaController == null) {
-            Toast.makeText(this, "プレイヤーを準備中です", Toast.LENGTH_SHORT).show()
-            return
-        }
-        mediaController.sendCustomCommand(
+        enableControllerAfterPermission = true
+        showFloatingControllerWhenReady()
+    }
+
+    private fun showFloatingControllerWhenReady() {
+        if (!enableControllerAfterPermission || !Settings.canDrawOverlays(this)) return
+        val mediaController = controller ?: return
+        enableControllerAfterPermission = false
+        val result = mediaController.sendCustomCommand(
             SessionCommand(PlaybackService.TOGGLE_CONTROLLER, Bundle.EMPTY), Bundle.EMPTY
         )
+        result.addListener({
+            val sessionResult = runCatching { result.get() }.getOrNull()
+            if (sessionResult?.resultCode != SessionResult.RESULT_SUCCESS) {
+                Toast.makeText(this, "サイドバーを表示できませんでした。アプリを再起動して再試行してください", Toast.LENGTH_LONG).show()
+            }
+        }, ContextCompat.getMainExecutor(this))
     }
 
     private fun toggleFloatingLyrics() {
@@ -1980,9 +1991,10 @@ class MainActivity : ComponentActivity() {
             enableOverlayAfterPermission = false
             if (Settings.canDrawOverlays(this)) toggleFloatingLyrics()
         }
-        if (enableControllerAfterPermission) {
+        if (enableControllerAfterPermission && !Settings.canDrawOverlays(this)) {
             enableControllerAfterPermission = false
-            if (Settings.canDrawOverlays(this)) toggleFloatingController()
+        } else {
+            showFloatingControllerWhenReady()
         }
     }
 
